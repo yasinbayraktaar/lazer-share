@@ -4,6 +4,15 @@
 fotoğraf/video aktaran, tamamen tarayıcı tabanlı P2P uygulama. iOS Safari
 dahil her modern tarayıcıda çalışır (Flutter/Xcode/Android Studio gerekmez).
 
+## Canlı adres
+
+**https://yasinbayraktaar.github.io/lazer-share/**
+
+Her iki telefonda da sadece bu URL açılır — PC gerekmez, hangi yerde/ağda
+olduğunuz önemli değil (tek şart: iki telefonun **aynı Wi-Fi ağında**
+olması). `main` dalına yapılan her push, GitHub Pages tarafından otomatik
+yeniden yayınlanır.
+
 ## Nasıl çalışır
 
 - Tek bir statik sayfa (`index.html` + `app.js` + `style.css`), hem gönderen
@@ -26,54 +35,49 @@ dahil her modern tarayıcıda çalışır (Flutter/Xcode/Android Studio gerekmez
    yeterli, farklı işletim sistemi olabilir).
 5. Alıcının tarayıcısında "X, Y dosya göndermek istiyor, kabul ediyor musun?"
    onayı çıkar.
-6. Kabul edilince dosyalar parça parça (16 KB) WebRTC üzerinden akar, alıcı
-   tarayıcısı her dosyayı indirir (Downloads / Dosyalar, tarayıcıya göre
-   değişir).
+6. Kabul edilince dosyalar WebRTC üzerinden akar (1 MB'lık bloklar halinde
+   okunup 64 KB'lık parçalar halinde gönderilir), alıcı tarafta bir galeri
+   olarak birikir.
+7. Aktarım bitince alıcı, her dosyayı sayfadan hiç ayrılmadan (lightbox
+   içinde) önizleyebilir; kaydetmek için ayrı bir "Kaydet" dokunuşu gerekir
+   (iOS Safari art arda otomatik indirmelere izin vermiyor).
 
-## Yerel test (bu PC üzerinden)
+## Yerel geliştirme / test
 
-Statik dosyaları herhangi bir basit sunucuyla servis edebilirsiniz:
+Üretimde canlı adres kullanılır; bu sadece kod üzerinde çalışırken hızlı
+test etmek içindir. Statik dosyaları önbelleksiz servis eden küçük script:
 
 ```bash
-python -m http.server 8090 --directory lazer_web
+python lazer_web/serve.py 8090
 ```
 
-PC'nizin yerel Wi-Fi IP'sini bulun (Windows'ta `ipconfig` veya PowerShell'de
-`Get-NetIPAddress`), örn. `192.168.1.23`. Sonra:
+PC'nizin yerel Wi-Fi IP'sini bulun (PowerShell'de `Get-NetIPAddress`), örn.
+`192.168.1.23`, sonra telefonda `http://192.168.1.23:8090` açın. Windows
+Güvenlik Duvarı ilk seferde "Özel ağlar" için izin isteyebilir.
 
-- **Gönderen telefon:** tarayıcıda `http://192.168.1.23:8090` açar.
-- **Alıcı telefon:** gönderenin gösterdiği QR'ı okutur (aynı ağdaysa direkt
-  çalışır).
+## Değişiklik yapıp yayınlama
 
-Not: Windows Güvenlik Duvarı, gelen bağlantıları ilk seferde soracaktır —
-"Özel ağlar" için izin verin, aksi halde telefonlar PC'ye ulaşamaz.
+```bash
+cd lazer_web
+git add -A
+git commit -m "..."
+git push
+```
 
-## Kalıcı / gerçek kullanım için barındırma
-
-Yerel test için PC'nizin sürekli açık ve sunucuyu çalıştırıyor olması
-gerekir. Gerçek kullanımda sayfayı ücretsiz bir statik barındırmaya
-(GitHub Pages, Cloudflare Pages, Netlify vb.) tek seferlik deploy edip
-URL'i favorilere eklemeniz daha pratik olur — sayfa PWA gibi davranır,
-sinyalleşme dışında internet gerektirmez.
+Push'tan ~1 dakika sonra canlı adres güncellenir.
 
 ## Bilinen sınırlar
 
 - Sinyalleşme herkese açık, paylaşılan bir PeerJS broker'ı kullanıyor;
   oturum kodu çakışma ihtimali astronomik derecede düşük (36^6 kombinasyon)
   ama sıfır değil.
-- Alıcı tarayıcı her dosyayı tamamen belleğe (Blob) alıp indiriyor; çok
+- Alıcı tarayıcı her dosyayı tamamen belleğe (Blob) alıp tutuyor; çok
   büyük videolarda (birkaç GB) tarayıcı belleği zorlanabilir.
-- İndirilen dosyaların telefon galerisine otomatik eklenmesi garanti değil;
-  tarayıcı/OS'a göre Downloads/Dosyalar klasörüne düşebilir (özellikle iOS
-  Safari'de "Dosyalara Kaydet" davranışı görülebilir).
+- Kaydetme, tarayıcının "İndirilenler" / paylaşım akışına bağlıdır; iOS'ta
+  Web Share API destekleniyorsa "Tümünü Paylaş/Kaydet" ile doğrudan
+  Fotoğraflar'a kaydedilebilir, desteklenmiyorsa dosya bazlı "Kaydet"
+  kullanılır.
 - TURN sunucusu yok — çok kısıtlayıcı ağlarda (bazı kurumsal/misafir Wi-Fi)
   P2P bağlantı kurulamayabilir. Aynı ev/telefon hotspot Wi-Fi'sinde sorun
   beklenmez.
 - Tek seferde tek alıcı bağlantısı desteklenir.
-
-## Önceki Flutter denemesi
-
-`../lazer_share/` klasöründeki Flutter projesi bu yaklaşımdan önce
-denenmişti (native gönderen app + tarayıcı alıcı). iOS tarafında Xcode/Mac
-gerektirdiği için (bu makine Windows) terk edildi; referans olarak
-bırakıldı, aktif geliştirme burada (`lazer_web/`) devam ediyor.
