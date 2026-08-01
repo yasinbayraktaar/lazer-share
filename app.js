@@ -1,8 +1,13 @@
 (() => {
-  const SEND_CHUNK_SIZE = 64 * 1024; // 64 KB - DataChannel'a tek seferde gönderilen mesaj boyutu
-  const READ_BATCH_SIZE = 1024 * 1024; // 1 MB - Blob'dan tek "await" ile okunan parça (küçük chunk'larda her biri ayrı await=çok yavaş)
-  const BUFFER_HIGH = 1024 * 1024; // bu değeri aşınca gönderim duraklar (backpressure)
-  const BUFFER_LOW = 512 * 1024; // buna düşünce gönderime devam edilir
+  // --- Hız ayarları ----------------------------------------------------------
+  // Bağlantı 'raw' serileştirmeyle kurulur: PeerJS'in varsayılan (binary) modu her
+  // mesajı kendi içinde 16300 bayta bölüp BinaryPack ile yeniden kodluyor - telefon
+  // CPU'sunda asıl darboğaz buydu. 'raw' modda veri doğrudan DataChannel'a gider.
+  const MAX_CHUNK = 256 * 1024; // SCTP'nin izin verdiği tavan (Chrome/Safari: 262144)
+  const FALLBACK_CHUNK = 64 * 1024; // maxMessageSize okunamazsa güvenli değer
+  const BUFFER_HIGH = 8 * 1024 * 1024; // bu değeri aşınca gönderim duraklar (backpressure)
+  const BUFFER_LOW = 4 * 1024 * 1024; // buna düşünce gönderime devam edilir
+  const BLOB_FLUSH_BYTES = 8 * 1024 * 1024; // alıcıda bu kadar biriken parça Blob'a indirilir
 
   const views = {};
   ['init', 'pick', 'qr', 'offer', 'transfer', 'done', 'rejected', 'error'].forEach((name) => {
@@ -58,9 +63,52 @@
 
   // --- Gönderme yardımcıları -------------------------------------------------
 
-  function waitForBufferLow(dataChannel) {
+  // 'raw' modda kontrol mesajları JSON string, dosya verisi ArrayBuffer olarak gider;
+  // alıcı ikisini tipine bakarak ayırır.
+  function sendControl(conn, obj) {
+    conn.send(JSON.stringify(obj));
+  }
+
+  // Gelen veri kontrol mesajı ise nesneye çevirir; dosya parçası (ikili) ise null döner.
+  function parseControl(raw) {
+    if (typeof raw !== 'string') return null;
+    try {
+      return JSON.parse(raw);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // İlerleme çubuğunu parça başına değil, kare başına bir kez güncelle.
+  let progressRatio = 0;
+  let progressQueued = false;
+  function scheduleProgress(ratio) {
+    progressRatio = ratio;
+    if (progressQueued) return;
+    progressQueued = true;
+    requestAnimationFrame(() => {
+      progressQueued = false;
+      document.getElementById('progressFill').style.width =
+        `${Math.min(100, progressRatio * 100)}%`;
+    });
+  }
+
+  // Tarayıcının izin verdiği en büyük mesaj boyutunu çalışma anında öğren - sabit
+  // küçük bir değere gömmek yerine tavanı kullanmak parça sayısını (ve her parçanın
+  // JS/SCTP ek yükünü) kat kat azaltıyor.
+  function negotiateChunkSize(conn) {
+    try {
+      const max = conn.peerConnection.sctp.maxMessageSize;
+      if (max > 0 && Number.isFinite(max)) return Math.min(max, MAX_CHUNK);
+    } catch (e) { /* sctp okunamadı */ }
+    return FALLBACK_CHUNK;
+  }
+
+  // Tampon doluysa bir Promise döner, değilse null - böylece normal akışta hiç
+  // "await" (mikro-görev turu) maliyeti oluşmaz.
+  function bufferFullPromise(dataChannel) {
+    if (!dataChannel || dataChannel.bufferedAmount < BUFFER_HIGH) return null;
     return new Promise((resolve) => {
-      if (!dataChannel || dataChannel.bufferedAmount < BUFFER_HIGH) return resolve();
       dataChannel.bufferedAmountLowThreshold = BUFFER_LOW;
       const handler = () => {
         dataChannel.removeEventListener('bufferedamountlow', handler);
@@ -72,29 +120,31 @@
 
   async function sendFile(conn, item, onProgress) {
     const file = item.file;
-    conn.send({ type: 'file-start', id: item.id, name: file.name, size: file.size, mime: file.type });
+    sendControl(conn, { type: 'file-start', id: item.id, name: file.name, size: file.size, mime: file.type });
+
+    const dc = conn.dataChannel;
+    const chunkSize = negotiateChunkSize(conn);
+    const readAt = (start) => file.slice(start, Math.min(start + chunkSize, file.size)).arrayBuffer();
+
     let offset = 0;
-    while (offset < file.size) {
-      // Diskten/Blob'dan 1 MB'lık bir bloğu TEK "await" ile oku (küçük parçalarda
-      // her biri ayrı await gerektiriyordu - asıl yavaşlığın kaynağı buydu, ağ değil).
-      const batchEnd = Math.min(offset + READ_BATCH_SIZE, file.size);
-      const batchBuf = await file.slice(offset, batchEnd).arrayBuffer();
+    // Bir sonraki parçayı, mevcut parça gönderilirken önden oku (pipeline) -
+    // disk okuması ile ağ gönderimi üst üste biner, ikisi sırayla beklenmez.
+    let pending = offset < file.size ? readAt(offset) : null;
 
-      // O 1 MB'lık bloğu DataChannel'a güvenli 64 KB'lık parçalar halinde, senkron
-      // olarak (ekstra await olmadan) gönder - sadece backpressure doluysa bekle.
-      let batchOffset = 0;
-      while (batchOffset < batchBuf.byteLength) {
-        const chunkEnd = Math.min(batchOffset + SEND_CHUNK_SIZE, batchBuf.byteLength);
-        const chunk = batchBuf.slice(batchOffset, chunkEnd);
-        await waitForBufferLow(conn.dataChannel);
-        conn.send(chunk);
-        batchOffset = chunkEnd;
-      }
+    while (pending) {
+      const buf = await pending;
+      const next = offset + buf.byteLength;
+      pending = next < file.size ? readAt(next) : null;
 
-      offset = batchEnd;
+      const wait = bufferFullPromise(dc);
+      if (wait) await wait;
+      conn.send(buf);
+
+      offset = next;
       onProgress(offset);
     }
-    conn.send({ type: 'file-end', id: item.id });
+
+    sendControl(conn, { type: 'file-end', id: item.id });
   }
 
   // --- Gönderen taraf ----------------------------------------------------
@@ -152,15 +202,16 @@
     peer.on('connection', (conn) => {
       document.getElementById('qrStatus').textContent = 'Bağlanıyor…';
       conn.on('open', () => {
-        conn.send({
+        sendControl(conn, {
           type: 'offer',
           sender: 'Bir telefon',
           files: items.map(({ id, file }) => ({ id, name: file.name, size: file.size, mime: file.type })),
         });
       });
 
-      conn.on('data', (msg) => {
-        if (!msg || typeof msg !== 'object') return;
+      conn.on('data', (raw) => {
+        const msg = parseControl(raw);
+        if (!msg) return;
         if (msg.type === 'accept') {
           runSend(conn, items);
         } else if (msg.type === 'reject') {
@@ -181,13 +232,12 @@
     document.getElementById('transferTitle').textContent = 'Gönderiliyor…';
     const total = items.reduce((s, it) => s + it.file.size, 0) || 1;
     let sentBefore = 0;
-    const fill = document.getElementById('progressFill');
     const label = document.getElementById('transferLabel');
 
     for (const item of items) {
       label.textContent = item.file.name;
       await sendFile(conn, item, (loaded) => {
-        fill.style.width = `${Math.min(100, ((sentBefore + loaded) / total) * 100)}%`;
+        scheduleProgress((sentBefore + loaded) / total);
       });
       sentBefore += item.file.size;
     }
@@ -201,7 +251,10 @@
     peer.on('error', (err) => safeShowError(`Bağlantı kurulamadı: ${err.type || err.message}`));
 
     peer.on('open', () => {
-      const conn = peer.connect(sessionId, { reliable: true });
+      // serialization 'raw': BinaryPack kodlaması ve PeerJS'in 16 KB'lık iç
+      // parçalaması devre dışı kalır. Bağlantıyı kuran taraf seçtiği için karşı
+      // taraf (gönderen) da otomatik aynı moda geçer.
+      const conn = peer.connect(sessionId, { reliable: true, serialization: 'raw' });
       setupReceiverConnection(conn);
     });
   }
@@ -218,22 +271,28 @@
       // offer mesajı bekleniyor
     });
 
-    conn.on('data', (msg) => {
-      // PeerJS binary chunk'ları ortama göre ArrayBuffer, TypedArray (Uint8Array) ya
-      // da Blob olarak teslim edebilir - hepsini ikili parça say, yoksa sessizce
-      // düşer ve dosya eksik/bozuk iner.
-      const isBinaryChunk = msg instanceof ArrayBuffer || ArrayBuffer.isView(msg) || (typeof Blob !== 'undefined' && msg instanceof Blob);
-      if (isBinaryChunk) {
+    conn.on('data', (raw) => {
+      // Kontrol mesajları JSON string, dosya parçaları ikili (ArrayBuffer) gelir.
+      const msg = parseControl(raw);
+      if (!msg) {
         if (!currentFile) return;
-        currentFile.chunks.push(msg);
-        const len = msg.byteLength !== undefined ? msg.byteLength : msg.size;
+        currentFile.chunks.push(raw);
+        const len = raw.byteLength !== undefined ? raw.byteLength : (raw.size || 0);
         currentFile.received += len;
-        const fill = document.getElementById('progressFill');
-        const overall = receivedBytesBefore + currentFile.received;
-        fill.style.width = `${Math.min(100, (overall / totalBytes) * 100)}%`;
+        currentFile.pendingBytes += len;
+        // Biriken parçaları periyodik olarak tek bir Blob'a indir: tarayıcı Blob'u
+        // gerektiğinde diske taşıyabiliyor, böylece büyük videolarda RAM'de binlerce
+        // ArrayBuffer tutulmuyor (telefonda sekmenin çökme sebebi buydu).
+        if (currentFile.pendingBytes >= BLOB_FLUSH_BYTES) {
+          currentFile.blobParts.push(new Blob(currentFile.chunks));
+          currentFile.chunks.length = 0;
+          currentFile.pendingBytes = 0;
+        }
+        // İlerleme çubuğunu her parçada değil, ekran tazelemesi başına bir kez
+        // güncelle - parça başına DOM yazımı telefonda ciddi yavaşlama yapıyordu.
+        scheduleProgress((receivedBytesBefore + currentFile.received) / totalBytes);
         return;
       }
-      if (!msg || typeof msg !== 'object') return;
 
       switch (msg.type) {
         case 'offer':
@@ -244,7 +303,10 @@
           break;
 
         case 'file-start':
-          currentFile = { id: msg.id, name: msg.name, mime: msg.mime, size: msg.size, chunks: [], received: 0 };
+          currentFile = {
+            id: msg.id, name: msg.name, mime: msg.mime, size: msg.size,
+            chunks: [], blobParts: [], pendingBytes: 0, received: 0,
+          };
           document.getElementById('transferLabel').textContent = msg.name;
           break;
 
@@ -254,7 +316,7 @@
             // sadece ilkine izin veriyor - dosyaları burada biriktirip aktarım
             // bitince her biri için ayrı, kullanıcının dokunacağı bir "İndir"
             // bağlantısı gösteriyoruz (her tıklama kendi kullanıcı etkileşimi sayılır).
-            const blob = new Blob(currentFile.chunks, { type: currentFile.mime || 'application/octet-stream' });
+            const blob = new Blob([...currentFile.blobParts, ...currentFile.chunks], { type: currentFile.mime || 'application/octet-stream' });
             // Kalite/bütünlük kontrolü: alınan bayt sayısı, gönderenin bildirdiği
             // orijinal dosya boyutuyla birebir eşleşmeli (kayıpsız aktarım varsayımı).
             const mismatch = blob.size !== currentFile.size;
@@ -265,7 +327,7 @@
           currentFile = null;
           if (receivedCount >= offerFiles.length) {
             document.getElementById('progressFill').style.width = '100%';
-            conn.send({ type: 'all-received' });
+            sendControl(conn, { type: 'all-received' });
             const mismatches = receivedFiles.filter((f) => f.mismatch);
             document.getElementById('doneMsg').textContent = mismatches.length
               ? `${receivedFiles.length} dosya alındı. ⚠ ${mismatches.length} dosyada boyut uyuşmazlığı var (aşağıda işaretli) - o dosyaları yeniden göndermeyi deneyin.`
@@ -278,13 +340,13 @@
     });
 
     document.getElementById('acceptBtn').addEventListener('click', () => {
-      conn.send({ type: 'accept' });
+      sendControl(conn, { type: 'accept' });
       show('transfer');
       document.getElementById('transferTitle').textContent = 'Alınıyor…';
     });
 
     document.getElementById('rejectBtn').addEventListener('click', () => {
-      conn.send({ type: 'reject' });
+      sendControl(conn, { type: 'reject' });
       show('rejected');
     });
 
