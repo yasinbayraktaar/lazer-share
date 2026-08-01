@@ -1,0 +1,252 @@
+:root {
+  color-scheme: light dark;
+  --bg: #0f1115;
+  --card: #1a1d24;
+  --text: #f2f3f5;
+  --muted: #9aa0ab;
+  --accent: #4f8cff;
+  --accent-2: #2ecc71;
+  --danger: #ff5c5c;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.wrap { width: 100%; max-width: 460px; }
+
+.brand { text-align: center; margin-bottom: 20px; }
+.brand h1 { margin: 0 0 4px; font-size: 1.6rem; }
+.tagline { margin: 0; color: var(--muted); font-size: 0.9rem; }
+
+.card {
+  background: var(--card);
+  border-radius: 20px;
+  padding: 28px 24px;
+  text-align: center;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.hidden { display: none; }
+
+h2 { font-size: 1.2rem; margin: 8px 0 16px; line-height: 1.4; }
+
+.summary { color: var(--muted); font-size: 0.95rem; margin: 0 0 16px; }
+
+.picker {
+  display: block;
+  border: 2px dashed #3a3d47;
+  border-radius: 14px;
+  padding: 28px 16px;
+  cursor: pointer;
+  margin-bottom: 16px;
+  color: var(--muted);
+}
+.picker input { display: none; }
+
+.pick-list, .file-list {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  text-align: left;
+  border-top: 1px solid #2a2d36;
+}
+
+.pick-list li, .file-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 4px;
+  border-bottom: 1px solid #2a2d36;
+  font-size: 0.9rem;
+}
+
+.pick-list li .fname, .file-list li .fname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pick-list li .fsize, .file-list li .fsize { color: var(--muted); flex-shrink: 0; }
+
+#shareAllBtn { margin-bottom: 16px; }
+
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 20px;
+}
+
+.gallery-grid .thumb {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #12141a;
+  cursor: pointer;
+}
+
+.gallery-grid .thumb img,
+.gallery-grid .thumb video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.gallery-grid .thumb .mismatch-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: var(--danger);
+  color: white;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+}
+
+.gallery-grid .thumb .play-badge {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.6rem;
+  color: white;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.94);
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  gap: 16px;
+}
+.lightbox.hidden { display: none; }
+
+.lightbox-content {
+  max-width: 100%;
+  max-height: 70vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lightbox-content img,
+.lightbox-content video {
+  max-width: 100%;
+  max-height: 70vh;
+  border-radius: 12px;
+}
+
+.lightbox-close {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  background: rgba(255, 255, 255, 0.15);
+  color: white;
+  border: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+
+#lightboxSave.lightbox-save {
+  /* .btn-primary'nin width:100% kuralını ezmek için ID özgüllüğü gerekiyor
+     (aynı özgüllükte kaynak sırasında .btn-primary sonra geliyordu). */
+  width: auto;
+  flex: none;
+  padding: 12px 28px;
+  text-decoration: none;
+  display: inline-block;
+  text-align: center;
+}
+
+.actions { display: flex; gap: 12px; }
+
+.btn {
+  flex: 1;
+  padding: 14px 16px;
+  border: none;
+  border-radius: 14px;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-primary { background: var(--accent); color: white; width: 100%; }
+.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn-secondary { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
+
+.qr-box {
+  background: white;
+  border-radius: 16px;
+  padding: 16px;
+  display: inline-block;
+  margin-bottom: 16px;
+}
+.qr-box canvas { display: block; }
+
+.link-row input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #3a3d47;
+  background: #12141a;
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-align: center;
+  margin-bottom: 12px;
+}
+
+.progress-bar {
+  height: 10px;
+  background: #2a2d36;
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width 0.2s ease;
+}
+
+.hint { color: var(--muted); font-size: 0.85rem; }
+
+.spinner {
+  width: 34px;
+  height: 34px;
+  margin: 0 auto 16px;
+  border-radius: 50%;
+  border: 3px solid #2a2d36;
+  border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>Lazer Share</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="wrap">
+    <header class="brand">
+      <h1>Lazer Share</h1>
+      <p class="tagline">Kurulum yok, aynı Wi-Fi'de telefondan telefona aktarım.</p>
+    </header>
+
+    <!-- Gönderen: henüz peer hazır değil -->
+    <section id="view-init" class="card">
+      <div class="spinner"></div>
+      <p>Bağlantı hazırlanıyor…</p>
+    </section>
+
+    <!-- Gönderen: dosya seçim ekranı -->
+    <section id="view-pick" class="card hidden">
+      <h2>Gönderilecek fotoğraf/video seç</h2>
+      <label class="picker">
+        <input type="file" id="fileInput" multiple accept="image/*,video/*" />
+        <span id="pickerLabel">Dosya seç</span>
+      </label>
+      <ul id="pickList" class="pick-list"></ul>
+      <button id="startSendBtn" class="btn btn-primary" disabled>Devam Et</button>
+    </section>
+
+    <!-- Gönderen: QR + bağlantı bekleniyor -->
+    <section id="view-qr" class="card hidden">
+      <h2>Diğer telefonla bağlan</h2>
+      <div id="qrCanvas" class="qr-box"></div>
+      <p class="hint">Diğer telefonun kamerasıyla QR kodu okut, ya da linki paylaş.</p>
+      <p class="link-row"><input id="linkText" readonly /></p>
+      <p id="qrStatus" class="summary">Karşı taraf bekleniyor…</p>
+    </section>
+
+    <!-- Alıcı: onay ekranı -->
+    <section id="view-offer" class="card hidden">
+      <h2><span id="senderName">Bir telefon</span> dosya göndermek istiyor</h2>
+      <p id="offerSummary" class="summary"></p>
+      <ul id="offerList" class="file-list"></ul>
+      <div class="actions">
+        <button id="rejectBtn" class="btn btn-secondary">Reddet</button>
+        <button id="acceptBtn" class="btn btn-primary">Kabul Et</button>
+      </div>
+    </section>
+
+    <!-- Ortak: aktarım ilerliyor -->
+    <section id="view-transfer" class="card hidden">
+      <h2 id="transferTitle">Aktarılıyor…</h2>
+      <p id="transferLabel" class="summary"></p>
+      <div class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
+      <p class="hint">Bu sekmeyi kapatmayın.</p>
+    </section>
+
+    <!-- Ortak: bitti -->
+    <section id="view-done" class="card hidden">
+      <h2>Tamamlandı ✓</h2>
+      <p class="summary" id="doneMsg"></p>
+      <button id="shareAllBtn" class="btn btn-primary hidden">Tümünü Paylaş / Kaydet</button>
+      <div id="galleryGrid" class="gallery-grid"></div>
+      <button id="restartBtn" class="btn btn-primary">Yeni Aktarım</button>
+    </section>
+
+    <!-- Ortak: reddedildi -->
+    <section id="view-rejected" class="card hidden">
+      <h2>Reddedildi</h2>
+      <p class="summary">Transfer reddedildi.</p>
+      <button id="restartBtnR" class="btn btn-primary">Yeni Aktarım</button>
+    </section>
+
+    <!-- Ortak: hata -->
+    <section id="view-error" class="card hidden">
+      <h2>Bağlantı sorunu</h2>
+      <p class="summary" id="errorMsg">Aynı Wi-Fi ağında olduğunuzdan ve internete erişiminiz olduğundan emin olun (bağlantı kurulumu için gerekli), sonra sayfayı yenileyin.</p>
+    </section>
+  </main>
+
+  <!-- Alınan foto/video sayfadan hiç ayrılmadan burada önizlenir -->
+  <div id="lightbox" class="lightbox hidden">
+    <button id="lightboxClose" class="lightbox-close">✕</button>
+    <div id="lightboxContent" class="lightbox-content"></div>
+    <a id="lightboxSave" class="btn btn-primary lightbox-save" download>Kaydet</a>
+  </div>
+
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
