@@ -2,30 +2,56 @@
 
 Donanımsız, tamamen simülasyon ortamında çalışan 2 eksenli (pan-tilt) servo
 kule projesi: Gazebo içindeki kamera görüntüsü ROS 2 topic'ine yayınlanır,
-OpenCV (veya YOLO) hedefi bulur, PID denetleyici piksel hatasını servo açı
-komutuna çevirir, Gazebo'daki eklem motorları kuleyi hedefe döndürür.
+OpenCV **konsantrik nişan tahtasını** bulur, PID denetleyici piksel hatasını
+servo açı komutuna çevirir, Gazebo'daki eklem motorları kuleyi hedefe döndürür.
 
 ![Takip önizlemesi](docs/onizleme.png)
 
 ## İçindekiler
 
+- [Hedef](#hedef)
 - [Sistem mimarisi](#sistem-mimarisi)
 - [Kurulum](#kurulum)
 - [Çalıştırma](#çalıştırma)
 - [Nasıl izlerim?](#nasıl-izlerim)
+- [Hedef nasıl bulunuyor?](#hedef-nasıl-bulunuyor)
 - [ROS 2 arayüzü (topic'ler)](#ros-2-arayüzü-topicler)
 - [Parametreler ve ayar](#parametreler-ve-ayar)
 - [Testler](#testler)
-- [Nasıl çalışıyor (teori)](#nasıl-çalışıyor-teori)
+- [Kontrol zinciri (teori)](#kontrol-zinciri-teori)
 - [Sık karşılaşılan sorunlar](#sık-karşılaşılan-sorunlar)
 - [Gerçek donanıma geçiş](#gerçek-donanıma-geçiş)
+
+## Hedef
+
+Klasik siyah-beyaz nişan tahtası, beyaz zemin levhası (26 cm) üzerine basılı:
+
+| Halka | Çap | Yarıçap | Renk |
+| --- | --- | --- | --- |
+| Dış daire | 18 cm | 0.09 m | siyah |
+| Orta halka | 12 cm | 0.06 m | beyaz |
+| Merkez | 6 cm | 0.03 m | siyah |
+
+Model: `models/bullseye_target/model.sdf` — üç eş eksenli ince silindir
+(z-fighting olmasın diye 1.5 mm arayla dizili) + beyaz zemin levhası.
+
+Hedef, kuleden `distance` (varsayılan 2.5 m) uzaklıktaki **düşey y-z
+düzleminde** gezer; böylece levha her zaman kameraya diktir ve model hiç
+dönmediği için hız komutunun gövde/dünya çerçevesi ayrımı ortadan kalkar.
+Yörünge modları: `figure8` (varsayılan), `horizontal`, `vertical`, `circle`.
+Ayrıca yavaş bir mesafe salınımı (`depth_amplitude`) hedefin görüntüdeki
+boyutunu değiştirir — dedektörün ölçek bağımsızlığını da sınar.
+
+Kamera 800×600 @30 Hz, 50° yatay görüş açısıdır: 18 cm'lik hedef 2.5 m'de
+yaklaşık **62 piksel** çapında görünür (dedektör ~24 piksele kadar çalışır,
+yani ~6.5 m'ye kadar).
 
 ## Sistem mimarisi
 
 ```
         ┌──────────────────────── Gazebo (gz sim) ────────────────────────┐
         │                                                                 │
-        │  pan_tilt_camera modeli            target_ball modeli           │
+        │  pan_tilt_camera modeli            bullseye_target modeli       │
         │  ├─ base_link                      └─ VelocityControl           │
         │  ├─ pan_joint  ← JointPositionController ← /pan_cmd             │
         │  ├─ tilt_joint ← JointPositionController ← /tilt_cmd            │
@@ -45,9 +71,9 @@ komutuna çevirir, Gazebo'daki eklem motorları kuleyi hedefe döndürür.
 
 | Düğüm | Görevi |
 | --- | --- |
-| `vision_node` | Kamera görüntüsünde hedefi bulur (HSV renk eşikleme veya YOLO), normalize piksel hatasını ve çizimli görüntüyü yayınlar. |
+| `vision_node` | Kamera görüntüsünde nişan tahtasını bulur, normalize piksel hatasını ve çizimli görüntüyü yayınlar. |
 | `controller_node` | PID ile piksel hatasını açı hızına, entegrasyonla servo açı komutuna çevirir. Hedef kaybolursa bekler, sonra tarama moduna geçer. |
-| `target_mover` | Hedef küreyi Gazebo içinde yay veya daire çizerek gezdirir (hız komutu + poz geri beslemeli düzeltme). |
+| `target_mover` | Nişan tahtasını Gazebo içinde gezdirir (hız komutu + poz geri beslemeli düzeltme). |
 
 ## Kurulum
 
@@ -92,10 +118,8 @@ ros2 launch pan_tilt_tracker sim.launch.py
 Faydalı seçenekler:
 
 ```bash
-# YOLO ile tespit (pip install ultralytics gerekir; yoksa renk moduna döner)
-ros2 launch pan_tilt_tracker sim.launch.py detector:=yolo
-
-# Hedef tam tur atsın (kule ara ara hedefi kaybedip tarama moduna geçer)
+# Hedef sadece yatayda gitsin / daire çizsin
+ros2 launch pan_tilt_tracker sim.launch.py target_mode:=horizontal
 ros2 launch pan_tilt_tracker sim.launch.py target_mode:=circle
 
 # Ekransız çalıştır ve takip görüntüsünü videoya kaydet
@@ -103,6 +127,9 @@ ros2 launch pan_tilt_tracker sim.launch.py headless:=true record_path:=/tmp/taki
 
 # Çizimli görüntü için ayrı bir pencere de aç
 ros2 launch pan_tilt_tracker sim.launch.py image_view:=true
+
+# Özel eğitilmiş YOLO ağırlığıyla tespit (aşağıya bakın)
+ros2 launch pan_tilt_tracker sim.launch.py detector:=yolo
 ```
 
 ## Nasıl izlerim?
@@ -132,11 +159,37 @@ Dört ayrı yol var; hepsi aynı anda kullanılabilir:
 Ayrıca sayısal takip: `ros2 topic echo /tracking/error`,
 `ros2 topic echo /joint_states`, `ros2 topic hz /camera/image_raw`.
 
+## Hedef nasıl bulunuyor?
+
+Nişan tahtası siyah-beyaz olduğu için renk eşikleme işe yaramaz. `BullseyeDetector`
+(`pan_tilt_tracker/detector.py`) **iç içe kontur zinciri** arar:
+
+1. Görüntü griye çevrilir ve üç ayrı ikili görüntü denenir (Otsu, sabit eşik,
+   adaptif eşik) — farklı ışık koşullarına karşı dayanıklılık için.
+2. `findContours(..., RETR_TREE)` hiyerarşisinde şu zincir aranır:
+   `A` (dış siyah dairenin sınırı) → `B` (A'nın deliği = beyaz halka) →
+   `C` (B'nin çocuğu = merkezdeki siyah disk).
+3. Zincir doğrulanır: merkezler üst üste binmeli, yarıçap oranları **3 : 2 : 1**
+   olmalı (18/12/6 cm), dış kontur yeterince dairesel olmalı.
+4. **Fotometrik kontrol**: gri değerler doğrudan örneklenir — dış halka koyu,
+   orta halka açık olmalı. Eşikleme artefaktlarının ürettiği sahte zincirler
+   bu adımda elenir (testlerde düz siyah daire ve gürültü reddediliyor).
+5. Hedef uzaktayken merkez disk birkaç piksele düşer ve `C` bulunamayabilir;
+   bu durumda `A + B` ikilisi daha düşük skorla kabul edilir.
+
+Çıktı: piksel merkezi + görüntü merkezine göre normalize hata (`[-1, 1]`) + skor.
+
+Alternatif dedektörler: `detector:=color` (HSV renk eşikleme, tek renkli
+hedefler için) ve `detector:=yolo`. YOLO'nun hazır COCO ağırlıklarında nişan
+tahtası sınıfı yoktur; bu mod kendi eğittiğiniz ağırlık içindir
+(`yolo_model` parametresine `.pt` yolunu verin). Ultralytics kurulu değilse
+düğüm otomatik olarak `bullseye` moduna döner.
+
 ## ROS 2 arayüzü (topic'ler)
 
 | Topic | Tip | Yön | Açıklama |
 | --- | --- | --- | --- |
-| `/camera/image_raw` | `sensor_msgs/Image` | Gazebo → ROS | Kule kamerası, 640×480 @30 Hz |
+| `/camera/image_raw` | `sensor_msgs/Image` | Gazebo → ROS | Kule kamerası, 800×600 @30 Hz, 50° |
 | `/camera/camera_info` | `sensor_msgs/CameraInfo` | Gazebo → ROS | Kamera içsel parametreleri |
 | `/tracking/error` | `geometry_msgs/Vector3Stamped` | vision → controller | `x`,`y`: normalize piksel hatası [-1,1]; `z`: 1 = hedef var |
 | `/tracking/image_annotated` | `sensor_msgs/Image` | vision → izleme | Nişangâh + tespit çemberi + telemetri |
@@ -144,7 +197,7 @@ Ayrıca sayısal takip: `ros2 topic echo /tracking/error`,
 | `/pan_position_cmd` | `std_msgs/Float64` | controller → Gazebo | Pan eklemi hedef açısı [rad] |
 | `/tilt_position_cmd` | `std_msgs/Float64` | controller → Gazebo | Tilt eklemi hedef açısı [rad] |
 | `/joint_states` | `sensor_msgs/JointState` | Gazebo → ROS | Gerçek eklem açıları |
-| `/target/cmd_vel` | `geometry_msgs/Twist` | target_mover → Gazebo | Hedef küre hız komutu |
+| `/target/cmd_vel` | `geometry_msgs/Twist` | target_mover → Gazebo | Hedef hız komutu |
 | `/model_poses` | `tf2_msgs/TFMessage` | Gazebo → ROS | Model pozları (hedefin kapalı döngü düzeltmesi) |
 
 Köprü tanımları: `ros2_ws/src/pan_tilt_tracker/config/bridge.yaml`.
@@ -157,10 +210,8 @@ değiştirebilirsiniz:
 ```bash
 ros2 param set /controller_node pan_kp 3.0
 ros2 param set /controller_node search_enabled false
-ros2 param set /vision_node min_area 100.0
+ros2 param set /target_mover omega 0.6
 ```
-
-Öne çıkanlar:
 
 | Parametre | Varsayılan | Anlamı |
 | --- | --- | --- |
@@ -169,9 +220,12 @@ ros2 param set /vision_node min_area 100.0
 | `max_rate` | 2.0 rad/s | Servo açı hızı tavanı |
 | `deadband` | 0.02 | Ölü bant — merkeze yakınken titremeyi keser |
 | `lost_timeout` / `search_delay` | 0.4 s / 2.0 s | Hedef kaybında BEKLE ve TARAMA'ya geçiş süreleri |
-| `hsv_lower1..upper2` | kırmızı | Renk eşiği (kırmızı HSV'de 0'da sarıldığı için iki aralık) |
-| `detector` | `color` | `color` (HSV) veya `yolo` (ultralytics) |
-| `mode` (target_mover) | `arc` | Hedef yörüngesi: `arc` (ileri-geri yay) veya `circle` |
+| `min_area` | 60 px² | Bundan küçük konturlar gürültü sayılır |
+| `ratio_tolerance` | 0.25 | 3:2:1 yarıçap oranı sapma toleransı |
+| `min_contrast` | 35 | Siyah/beyaz halka arası en az gri fark |
+| `detector` | `bullseye` | `bullseye` / `color` / `yolo` |
+| `mode` (target_mover) | `figure8` | `figure8` / `horizontal` / `vertical` / `circle` |
+| `distance` / `lateral_amplitude` | 2.5 m / 1.0 m | Hedefin uzaklığı ve yatay genliği |
 
 Kazançlar rastgele seçilmedi: 30 Hz kamera gecikmesi + birinci mertebe servo
 dinamiği modellenerek tarandı. Sadece P ile hareketli hedefte kalıcı bir takip
@@ -180,23 +234,30 @@ Aynı taramayı `tools/preview.py --pan-kp ... --pan-ki ...` ile tekrarlayabilir
 
 ## Testler
 
-ROS ya da Gazebo gerektirmeyen çekirdek testleri (PID, dedektör, projeksiyon ve
-uçtan uca kapalı döngü simülasyonu):
+ROS ya da Gazebo gerektirmeyen çekirdek testleri:
 
 ```bash
 cd ros2_ws/src/pan_tilt_tracker
 python3 -m pytest test -v
 ```
 
-Son iki test, sentetik delik-iğnesi kamera modeliyle **render → OpenCV tespiti →
-PID → servo açısı** zincirinin tamamını çalıştırır; işaret eşlemesi ters
-çevrilirse ya da kazançlar bozulursa test kırmızıya döner.
+25 test; kapsam:
 
-## Nasıl çalışıyor (teori)
+- PID: ölü bant, çıkış sınırı, anti-windup, birinci mertebe sistemde yakınsama.
+- Nişan tahtası dedektörü: 12–60 piksel yarıçap aralığında tespit, koyu arka
+  plan, eksik halka (uzak hedef), ve **negatifler** — düz siyah daire, boş
+  sahne, rastgele gürültü reddedilmeli.
+- Projeksiyon ve işaret eşlemesi (`+tilt` aşağı baktırır vb.).
+- **Uçtan uca kapalı döngü**: sentetik delik-iğnesi kamerayla
+  render → tespit → PID → servo açısı zincirinin tamamı; statik hedefte açılar
+  gerçek hedef yönüne 0.05 rad içinde oturmalı, hareketli hedefte ortalama
+  hata 0.07'nin altında kalmalı.
+
+## Kontrol zinciri (teori)
 
 1. **Görüntüden hata**: hedefin piksel merkezi görüntü merkezine göre
    normalize edilir → `err_x`, `err_y` ∈ [-1, 1]. `err_x = 1`, hedefin
-   kadrajın tam sağ kenarında olması demektir (yatay görüş açısının yarısı, 30°).
+   kadrajın tam sağ kenarında olması demektir (yatay görüş açısının yarısı, 25°).
 2. **Hatadan açı hızına (PID)**: `hız = Kp·e + Ki·∫e + Kd·ė`, çıkış `max_rate`
    ile sınırlı, integral anti-windup'lı.
 3. **Hızdan açı komutuna**: `açı += işaret · hız · dt`, eklem limitlerine kırpılır.
@@ -214,6 +275,7 @@ PID → servo açısı** zincirinin tamamını çalıştırır; işaret eşlemes
 | --- | --- |
 | Kamera görüntüsü boş, `/camera/image_raw` yayın yapmıyor | Dünya dosyasında `Sensors` sistemi ve render motoru şart; GUI'siz çalıştırırken `headless:=true` (yani `--headless-rendering`) kullanın. |
 | Gazebo açılıyor ama modeller görünmüyor | `GZ_SIM_RESOURCE_PATH` ayarlanmamış. Launch dosyası bunu otomatik yapar; `gz sim` doğrudan çağrılıyorsa elle `export` edin. |
+| Hedef hiç bulunamıyor | Görüntüdeki hedef çapı ~24 pikselin altına düşmüş olabilir: `distance` azaltın veya kameranın `horizontal_fov` değerini daraltın. `min_contrast` ve `dark_threshold` da ışığa göre ayarlanabilir. |
 | `/joint_states` boş | `bridge.yaml` içindeki gz topic yolu dünya adını içerir (`pan_tilt_world`). Dünya adını değiştirdiyseniz orayı da güncelleyin. |
 | Kule titriyor | `deadband` değerini artırın veya `pan_kp`/`pan_ki` değerini düşürün. |
 | Hedefi geriden takip ediyor | `pan_ki`/`tilt_ki` artırın ya da `max_rate` tavanını yükseltin. |
@@ -226,7 +288,8 @@ Simülasyon ile gerçek kule arasındaki tek fark `vision_node`'un girdisi ve
 `controller_node`'un çıktısıdır:
 
 - Kamerayı `usb_cam` / `v4l2_camera` ile yayınlayın, `image_topic` parametresini
-  o topic'e çevirin.
+  o topic'e çevirin. Dedektör gerçek bir basılı nişan tahtasında da aynı
+  şekilde çalışır (kontur oranı + fotometrik kontrol).
 - `/pan_position_cmd` ve `/tilt_position_cmd` topic'lerini dinleyen küçük bir
   sürücü düğümü yazın (örn. seri port üzerinden Arduino'ya açı gönderen).
   Gazebo tarafında değişiklik gerekmez; aynı PID ve aynı işaret eşlemesi geçerlidir.
@@ -242,10 +305,11 @@ ros2_ws/
     ├── config/bridge.yaml      ROS ↔ Gazebo köprü tanımları
     ├── config/tracker.yaml     Tüm düğüm parametreleri
     ├── launch/sim.launch.py    Tek komutla tüm sistem
-    ├── models/                 pan_tilt_camera + target_ball SDF modelleri
+    ├── models/pan_tilt_camera  Servo kule + kamera SDF modeli
+    ├── models/bullseye_target  18/12/6 cm nişan tahtası SDF modeli
     ├── worlds/                 pan_tilt_world.sdf (ışık, zemin, GUI panelleri)
     ├── pan_tilt_tracker/
-    │   ├── detector.py         HSV / YOLO tespiti + çizim (ROS'suz)
+    │   ├── detector.py         Nişan tahtası / HSV / YOLO tespiti (ROS'suz)
     │   ├── pid.py              Anti-windup'lı PID (ROS'suz)
     │   ├── kinematics.py       Kamera projeksiyonu, işaret eşlemesi (ROS'suz)
     │   ├── vision_node.py      Kamera → hata + çizimli görüntü

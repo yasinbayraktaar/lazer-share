@@ -22,7 +22,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from pan_tilt_tracker.detector import ColorDetector, annotate  # noqa: E402
+from pan_tilt_tracker.detector import BullseyeDetector, annotate  # noqa: E402
 from pan_tilt_tracker.kinematics import (  # noqa: E402
     DEFAULT_PAN_SIGN,
     DEFAULT_TILT_SIGN,
@@ -32,10 +32,11 @@ from pan_tilt_tracker.kinematics import (  # noqa: E402
 )
 from pan_tilt_tracker.pid import PID  # noqa: E402
 
-WIDTH, HEIGHT = 640, 480
-HFOV = 1.0472
+WIDTH, HEIGHT = 800, 600
+HFOV = 0.8727                 # 50 derece - Gazebo modelindekiyle ayni
 CAMERA = (0.0, 0.0, 0.32)
-BALL_RADIUS = 0.15
+TARGET_OUTER_R = 0.09         # 18 cm dis daire
+TARGET_PLATE_R = 0.13         # 26 cm beyaz zemin levhasinin yarisi
 
 SKY = (196, 158, 115)     # BGR
 GROUND = (92, 112, 96)
@@ -43,17 +44,35 @@ POST = (70, 72, 78)
 
 
 def target_position(t: float, mode: str) -> tuple[float, float, float]:
-    """target_mover dugumundeki yorungenin aynisi."""
-    radius, height, omega = 3.0, 1.0, 0.35
-    if mode == "circle":
-        theta = omega * t
-    else:
-        theta = 1.0 * math.sin(omega * t)
-    return (
-        radius * math.cos(theta),
-        radius * math.sin(theta),
-        height + 0.45 * math.sin(2.0 * omega * t),
-    )
+    """target_mover dugumundeki yorungenin aynisi (y-z duzleminde hareket)."""
+    distance, height, omega = 2.5, 1.0, 0.35
+    amp_y, amp_z, amp_x = 1.0, 0.45, 0.25
+
+    if mode == "horizontal":
+        y, z = amp_y * math.sin(omega * t), 0.0
+    elif mode == "vertical":
+        y, z = 0.0, amp_z * math.sin(omega * t)
+    elif mode == "circle":
+        y, z = amp_y * math.sin(omega * t), amp_z * math.cos(omega * t)
+    else:  # figure8
+        y, z = amp_y * math.sin(omega * t), amp_z * math.sin(2.0 * omega * t)
+
+    return (distance + amp_x * math.sin(0.5 * omega * t), y, height + z)
+
+
+def draw_bullseye(frame: np.ndarray, u: float, v: float, radius_px: float) -> None:
+    """Beyaz zemin + 18/12/6 cm konsantrik halkalari cizer.
+
+    Levha her zaman kameraya dik oldugu icin daireler cember olarak cizilir;
+    kule dondugunde olusan kucuk perspektif egimi burada ihmal edilir.
+    """
+    center = (int(round(u)), int(round(v)))
+    plate = int(round(radius_px * TARGET_PLATE_R / TARGET_OUTER_R))
+    cv2.rectangle(frame, (center[0] - plate, center[1] - plate),
+                  (center[0] + plate, center[1] + plate), (238, 240, 240), -1)
+    cv2.circle(frame, center, max(1, int(round(radius_px))), (22, 22, 22), -1)
+    cv2.circle(frame, center, max(1, int(round(radius_px * 2.0 / 3.0))), (245, 246, 246), -1)
+    cv2.circle(frame, center, max(1, int(round(radius_px / 3.0))), (22, 22, 22), -1)
 
 
 def render_camera_view(pan: float, tilt: float, target: tuple[float, float, float]) -> np.ndarray:
@@ -79,9 +98,7 @@ def render_camera_view(pan: float, tilt: float, target: tuple[float, float, floa
 
     u, v, dist, _ = project_to_pixel(target, CAMERA, pan, tilt, WIDTH, HEIGHT, HFOV)
     if dist > 0.3 and not (u == 0.0 and v == 0.0):
-        radius = max(2, int(round(BALL_RADIUS * focal_length_px(WIDTH, HFOV) / dist)))
-        cv2.circle(frame, (int(round(u)), int(round(v))), radius, (25, 25, 235), -1)
-        cv2.circle(frame, (int(round(u)), int(round(v))), radius, (10, 10, 150), 1)
+        draw_bullseye(frame, u, v, TARGET_OUTER_R * focal / dist)
     return frame
 
 
@@ -140,7 +157,8 @@ def main() -> int:
     parser.add_argument("--out", default="onizleme.mp4", help="cikti mp4 yolu")
     parser.add_argument("--seconds", type=float, default=25.0)
     parser.add_argument("--fps", type=float, default=30.0)
-    parser.add_argument("--mode", default="arc", choices=["arc", "circle"])
+    parser.add_argument("--mode", default="figure8",
+                        choices=["figure8", "horizontal", "vertical", "circle"])
     parser.add_argument("--pan-kp", type=float, default=2.5)
     parser.add_argument("--pan-ki", type=float, default=2.0)
     parser.add_argument("--pan-kd", type=float, default=0.12)
@@ -151,7 +169,7 @@ def main() -> int:
                         help="servo 1. mertebe gecikmesi [s]")
     args = parser.parse_args()
 
-    detector = ColorDetector()
+    detector = BullseyeDetector()
     pan_pid = PID(kp=args.pan_kp, ki=args.pan_ki, kd=args.pan_kd, i_limit=1.0,
                   output_limit=2.0, deadband=0.02)
     tilt_pid = PID(kp=args.tilt_kp, ki=args.tilt_ki, kd=args.tilt_kd, i_limit=1.0,
@@ -188,7 +206,8 @@ def main() -> int:
 
         overlay = annotate(view, det, [
             f"pan {math.degrees(pan):+6.1f}deg   tilt {math.degrees(tilt):+6.1f}deg",
-            f"t {t:5.1f}s   kilit %{100.0 * hits / (i + 1):.0f}   (onizleme: Gazebo yok)",
+            f"t {t:5.1f}s   kilit %{100.0 * hits / (i + 1):.0f}   "
+            f"hedef {det.radius * 2:.0f}px   (onizleme: Gazebo yok)",
         ])
         canvas = np.hstack([overlay, _side_panel(pan, tilt, target, map_size)])
         writer.write(canvas)

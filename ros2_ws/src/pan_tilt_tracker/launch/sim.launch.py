@@ -115,12 +115,14 @@ def generate_launch_description() -> LaunchDescription:
                                   description="Yuklenecek SDF dunya dosyasi"),
             DeclareLaunchArgument("headless", default_value="false",
                                   description="GUI'siz calistir (sunucu + ekransiz render)"),
-            DeclareLaunchArgument("detector", default_value="color",
-                                  description="'color' (HSV) veya 'yolo'"),
+            DeclareLaunchArgument(
+                "detector", default_value="bullseye",
+                description="'bullseye' (nisan tahtasi), 'color' (HSV) veya 'yolo'"),
             DeclareLaunchArgument("record_path", default_value="",
                                   description="Dolu ise cizimli goruntu mp4 olarak kaydedilir"),
-            DeclareLaunchArgument("target_mode", default_value="arc",
-                                  description="Hedef yorungesi: 'arc' veya 'circle'"),
+            DeclareLaunchArgument(
+                "target_mode", default_value="figure8",
+                description="Hedef yorungesi: figure8 | horizontal | vertical | circle"),
             DeclareLaunchArgument("image_view", default_value="false",
                                   description="rqt_image_view penceresini de ac"),
             DeclareLaunchArgument("verbose", default_value="3",

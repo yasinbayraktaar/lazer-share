@@ -1,4 +1,4 @@
-"""Hedef tespiti: HSV renk esikleme (varsayilan) veya YOLO (istege bagli).
+"""Hedef tespiti: konsantrik nisan tahtasi (varsayilan), HSV renk esikleme veya YOLO.
 
 Bu modul ROS'tan bagimsizdir; sadece numpy + OpenCV kullanir. Boylece
 sentetik goruntulerle test edilebilir (bkz. test/test_core.py).
@@ -6,6 +6,7 @@ sentetik goruntulerle test edilebilir (bkz. test/test_core.py).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import cv2
@@ -111,6 +112,203 @@ class ColorDetector:
             label="color",
             score=1.0,
         )
+
+
+class BullseyeDetector:
+    """Konsantrik nisan tahtasi (siyah-beyaz halkalar) dedektoru.
+
+    Hedef: dista siyah halka (18 cm), ortada beyaz halka (12 cm), merkezde
+    siyah disk (6 cm). Renk bilgisi yok, o yuzden renk esikleme calismaz;
+    bunun yerine ikili goruntudeki **ic ice kontur zinciri** aranir.
+
+    Goruntu ters ikili hale getirilince (siyah = on plan) desen sudur:
+
+        A  : dis siyah halkanin dis siniri        (seviye 0)
+        └─ B : halkanin ic siniri = beyaz halka   (A'nin deligi)
+           └─ C : merkezdeki siyah disk           (B'nin cocugu)
+
+    Bu zincir, ayni merkezi paylasan ve yaricap oranlari 3 : 2 : 1 olan uc
+    kontur demektir. Tek basina siyah bir daire (veya rastgele bir golge) bu
+    zinciri olusturamaz; dedektoru gurultuye karsi saglam yapan da budur.
+
+    Hedef uzaktayken merkez disk birkac piksele duser ve C bulunamayabilir;
+    bu durumda A + B ikilisi (oran 3 : 2) daha dusuk skorla kabul edilir.
+    """
+
+    def __init__(
+        self,
+        min_area: float = 60.0,
+        center_tolerance: float = 0.25,
+        ratio_tolerance: float = 0.25,
+        min_circularity: float = 0.65,
+        dark_threshold: int = 90,
+        min_contrast: float = 35.0,
+        blur: int = 3,
+    ) -> None:
+        #: en kucuk kabul edilebilir dis kontur alani [piksel^2]
+        self.min_area = float(min_area)
+        #: merkezlerin ust uste binme toleransi (dis yaricapin katı olarak)
+        self.center_tolerance = float(center_tolerance)
+        #: yaricap orani sapma toleransi (0.35 = %35)
+        self.ratio_tolerance = float(ratio_tolerance)
+        self.min_circularity = float(min_circularity)
+        #: sabit esik denemesi icin gri seviye (Otsu ile birlikte denenir)
+        self.dark_threshold = int(dark_threshold)
+        #: siyah halka ile beyaz halka arasinda beklenen en az gri fark
+        self.min_contrast = float(min_contrast)
+        self.blur = int(blur)
+
+    # ------------------------------------------------------------ yardimcilar
+    def _binaries(self, gray: np.ndarray) -> list[np.ndarray]:
+        """Farkli isik kosullari icin birkac ikili goruntu adayi uretir."""
+        candidates = []
+        _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        candidates.append(otsu)
+        _, fixed = cv2.threshold(gray, self.dark_threshold, 255, cv2.THRESH_BINARY_INV)
+        candidates.append(fixed)
+        candidates.append(
+            cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                  cv2.THRESH_BINARY_INV, 31, 5)
+        )
+        return candidates
+
+    @staticmethod
+    def _centroid(contour) -> tuple[float, float] | None:
+        moments = cv2.moments(contour)
+        if moments["m00"] <= 0.0:
+            return None
+        return moments["m10"] / moments["m00"], moments["m01"] / moments["m00"]
+
+    @staticmethod
+    def _circularity(contour) -> float:
+        perimeter = cv2.arcLength(contour, True)
+        if perimeter <= 0.0:
+            return 0.0
+        return float(4.0 * np.pi * cv2.contourArea(contour) / (perimeter * perimeter))
+
+    @staticmethod
+    def _ring_mean(gray: np.ndarray, cx: float, cy: float, radius: float,
+                   samples: int = 24) -> float | None:
+        """Verilen yaricaptaki cember uzerinde ortalama gri deger."""
+        height, width = gray.shape[:2]
+        values = []
+        for i in range(samples):
+            angle = 2.0 * np.pi * i / samples
+            x = int(round(cx + radius * np.cos(angle)))
+            y = int(round(cy + radius * np.sin(angle)))
+            if 0 <= x < width and 0 <= y < height:
+                values.append(float(gray[y, x]))
+        if len(values) < samples // 2:
+            return None
+        return sum(values) / len(values)
+
+    def _contrast(self, gray: np.ndarray, cx: float, cy: float,
+                  r_outer: float, r_middle: float) -> float | None:
+        """Siyah halka / beyaz halka kontrastini olcer.
+
+        Kontur zinciri dogru orandaysa bile desen gercekten siyah-beyaz-siyah
+        olmayabilir (esikleme artefaktlari boyle sahte zincirler uretir).
+        Bu kontrol dogrudan gri degerlere bakarak onu eler.
+        """
+        dark = self._ring_mean(gray, cx, cy, (r_outer + r_middle) / 2.0)
+        bright = self._ring_mean(gray, cx, cy, r_middle * 0.82)
+        if dark is None or bright is None:
+            return None
+        return bright - dark
+
+    def _score_chain(self, outer, middle, inner, gray) -> tuple[float, float, float, float] | None:
+        """Aday zinciri dogrular; (skor, cx, cy, yaricap) dondurur."""
+        outer_center = self._centroid(outer)
+        middle_center = self._centroid(middle)
+        if outer_center is None or middle_center is None:
+            return None
+
+        (ox, oy), r_outer = cv2.minEnclosingCircle(outer)
+        _, r_middle = cv2.minEnclosingCircle(middle)
+        if r_outer <= 0.0 or r_middle <= 0.0:
+            return None
+        if cv2.contourArea(outer) < self.min_area:
+            return None
+        if self._circularity(outer) < self.min_circularity:
+            return None
+
+        tolerance_px = self.center_tolerance * r_outer
+        if math.dist(outer_center, middle_center) > tolerance_px:
+            return None
+
+        # yaricap oranlari: dis/orta = 18/12 = 1.5, dis/ic = 18/6 = 3.0
+        errors = [abs(r_outer / r_middle - 1.5) / 1.5]
+        centers = [outer_center, middle_center]
+        radii = [r_outer, r_middle]
+
+        if inner is not None:
+            inner_center = self._centroid(inner)
+            _, r_inner = cv2.minEnclosingCircle(inner)
+            if inner_center is not None and r_inner > 0.0:
+                if math.dist(outer_center, inner_center) <= tolerance_px:
+                    errors.append(abs(r_outer / r_inner - 3.0) / 3.0)
+                    centers.append(inner_center)
+                    radii.append(r_inner)
+
+        if max(errors) > self.ratio_tolerance:
+            return None
+
+        # Merkez tahmini: bulunan tum halkalarin ortalamasi (gurultuyu bastirir)
+        cx = sum(c[0] for c in centers) / len(centers)
+        cy = sum(c[1] for c in centers) / len(centers)
+
+        contrast = self._contrast(gray, cx, cy, r_outer, radii[1])
+        if contrast is None or contrast < self.min_contrast:
+            return None
+
+        ratio_score = 1.0 - (sum(errors) / len(errors)) / max(1e-6, self.ratio_tolerance)
+        level_bonus = 1.0 if len(centers) == 3 else 0.65  # 3 halka = tam desen
+        score = max(0.0, min(1.0, 0.35 + 0.65 * ratio_score)) * level_bonus
+        return score, cx, cy, r_outer
+
+    # ------------------------------------------------------------------ ana
+    def detect(self, bgr: np.ndarray) -> Detection:
+        height, width = bgr.shape[:2]
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        if self.blur >= 3:
+            gray = cv2.GaussianBlur(gray, (self.blur | 1, self.blur | 1), 0)
+
+        best: Detection = Detection.empty()
+        for binary in self._binaries(gray):
+            contours, hierarchy = cv2.findContours(binary, cv2.RETR_TREE,
+                                                   cv2.CHAIN_APPROX_SIMPLE)
+            if hierarchy is None:
+                continue
+            hierarchy = hierarchy[0]  # [next, prev, first_child, parent]
+
+            for index, contour in enumerate(contours):
+                child = hierarchy[index][2]
+                if child < 0:
+                    continue  # deligi yok -> halka degil
+                # Halkanin ic siniri (B) ve varsa merkez disk (C)
+                while child >= 0:
+                    grandchild = hierarchy[child][2]
+                    result = self._score_chain(
+                        contour, contours[child],
+                        contours[grandchild] if grandchild >= 0 else None,
+                        gray,
+                    )
+                    if result is not None and result[0] > best.score:
+                        score, cx, cy, radius = result
+                        err_x, err_y = normalized_error(cx, cy, width, height)
+                        best = Detection(
+                            found=True,
+                            cx=cx,
+                            cy=cy,
+                            radius=radius,
+                            area=float(cv2.contourArea(contour)),
+                            err_x=err_x,
+                            err_y=err_y,
+                            label="bullseye",
+                            score=score,
+                        )
+                    child = hierarchy[child][0]  # ayni seviyedeki sonraki delik
+        return best
 
 
 class YoloDetector:

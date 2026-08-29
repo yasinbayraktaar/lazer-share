@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hedef kureyi Gazebo icinde gezdiren dugum.
+"""Nisan tahtasini Gazebo icinde gezdiren dugum.
 
 Yayin:
     /target/cmd_vel   (geometry_msgs/Twist)  - ros_gz_bridge ile Gazebo'daki
@@ -7,6 +7,10 @@ Yayin:
 
 Abone (istege bagli, kapali dongu duzeltmesi icin):
     /model_poses      (tf2_msgs/TFMessage)   - Gazebo dinamik poz yayini
+
+Hedef, kuleden sabit uzaklikta duran dusey bir duzlemde (y-z) hareket eder:
+boylece levha her zaman kameraya dik kalir ve model hic donmedigi icin hiz
+komutunun govde/dunya cercevesi ayrimi ortadan kalkar.
 
 Hiz entegrasyonu zamanla suruklenir; poz geri beslemesi varsa istenen
 yorunge uzerinde P duzeltmesi uygulanir, yoksa sadece ileri besleme kullanilir.
@@ -26,15 +30,16 @@ class TargetMover(Node):
     def __init__(self) -> None:
         super().__init__("target_mover")
 
-        self.declare_parameter("mode", "arc")       # "arc" | "circle"
-        self.declare_parameter("radius", 3.0)       # m - kuleye uzaklik
-        self.declare_parameter("height", 1.0)       # m - ortalama yukseklik
-        self.declare_parameter("omega", 0.35)       # rad/s - yatay salinim hizi
-        self.declare_parameter("arc_amplitude", 1.0)  # rad - yay modunda acisal genlik
-        self.declare_parameter("vertical_amplitude", 0.45)  # m
-        self.declare_parameter("vertical_ratio", 2.0)  # dikey/yatay frekans orani
+        # "figure8" | "horizontal" | "vertical" | "circle"
+        self.declare_parameter("mode", "figure8")
+        self.declare_parameter("distance", 2.5)     # m - kuleye uzaklik (x)
+        self.declare_parameter("height", 1.0)       # m - ortalama yukseklik (z)
+        self.declare_parameter("omega", 0.35)       # rad/s - salinim hizi
+        self.declare_parameter("lateral_amplitude", 1.0)   # m - yatay genlik (y)
+        self.declare_parameter("vertical_amplitude", 0.45)  # m - dikey genlik (z)
+        self.declare_parameter("depth_amplitude", 0.25)     # m - yavas mesafe degisimi
         self.declare_parameter("rate", 50.0)        # Hz
-        self.declare_parameter("model_name", "target_ball")
+        self.declare_parameter("model_name", "bullseye_target")
         self.declare_parameter("position_gain", 1.5)  # kapali dongu P kazanci
         self.declare_parameter("use_pose_feedback", True)
 
@@ -59,30 +64,38 @@ class TargetMover(Node):
 
     # --------------------------------------------------------------- yorunge
     def trajectory(self, t: float) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
-        """t aninda istenen (pozisyon, hiz) ikilisini dondurur."""
-        radius = float(self.get_parameter("radius").value)
+        """t aninda istenen (pozisyon, hiz) ikilisini dondurur.
+
+        Hareket y-z duzlemindedir; x ekseninde sadece yavas bir mesafe
+        degisimi vardir (hedefin goruntudeki boyutu degissin diye).
+        """
+        distance = float(self.get_parameter("distance").value)
         height = float(self.get_parameter("height").value)
         omega = float(self.get_parameter("omega").value)
+        amp_y = float(self.get_parameter("lateral_amplitude").value)
         amp_z = float(self.get_parameter("vertical_amplitude").value)
-        ratio = float(self.get_parameter("vertical_ratio").value)
+        amp_x = float(self.get_parameter("depth_amplitude").value)
         mode = str(self.get_parameter("mode").value).lower()
 
-        if mode == "circle":
-            theta = omega * t
-            theta_dot = omega
-        else:  # "arc": kulenin onunde ileri geri suzulur
-            amp = float(self.get_parameter("arc_amplitude").value)
-            theta = amp * math.sin(omega * t)
-            theta_dot = amp * omega * math.cos(omega * t)
+        if mode == "horizontal":
+            y, vy = amp_y * math.sin(omega * t), amp_y * omega * math.cos(omega * t)
+            z, vz = 0.0, 0.0
+        elif mode == "vertical":
+            y, vy = 0.0, 0.0
+            z, vz = amp_z * math.sin(omega * t), amp_z * omega * math.cos(omega * t)
+        elif mode == "circle":
+            y, vy = amp_y * math.sin(omega * t), amp_y * omega * math.cos(omega * t)
+            z, vz = amp_z * math.cos(omega * t), -amp_z * omega * math.sin(omega * t)
+        else:  # "figure8": yatayin iki kati frekansta dikey salinim
+            y, vy = amp_y * math.sin(omega * t), amp_y * omega * math.cos(omega * t)
+            z = amp_z * math.sin(2.0 * omega * t)
+            vz = 2.0 * amp_z * omega * math.cos(2.0 * omega * t)
 
-        x = radius * math.cos(theta)
-        y = radius * math.sin(theta)
-        z = height + amp_z * math.sin(ratio * omega * t)
+        # mesafe: cok yavas (yatay salinimin yarisi kadar) nefes alma hareketi
+        x = distance + amp_x * math.sin(0.5 * omega * t)
+        vx = 0.5 * amp_x * omega * math.cos(0.5 * omega * t)
 
-        vx = -radius * math.sin(theta) * theta_dot
-        vy = radius * math.cos(theta) * theta_dot
-        vz = amp_z * ratio * omega * math.cos(ratio * omega * t)
-        return (x, y, z), (vx, vy, vz)
+        return (x, y, height + z), (vx, vy, vz)
 
     def on_timer(self) -> None:
         now = self.get_clock().now().nanoseconds * 1e-9

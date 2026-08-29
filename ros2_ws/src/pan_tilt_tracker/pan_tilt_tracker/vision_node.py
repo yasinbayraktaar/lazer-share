@@ -26,7 +26,13 @@ from rclpy.qos import QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile, QoSReli
 from sensor_msgs.msg import Image, JointState
 from std_msgs.msg import String
 
-from pan_tilt_tracker.detector import ColorDetector, Detection, YoloDetector, annotate
+from pan_tilt_tracker.detector import (
+    BullseyeDetector,
+    ColorDetector,
+    Detection,
+    YoloDetector,
+    annotate,
+)
 
 SENSOR_QOS = QoSProfile(
     reliability=QoSReliabilityPolicy.BEST_EFFORT,
@@ -41,13 +47,20 @@ class VisionNode(Node):
         super().__init__("vision_node")
 
         self.declare_parameter("image_topic", "/camera/image_raw")
-        self.declare_parameter("detector", "color")  # "color" | "yolo"
+        # "bullseye" (konsantrik nisan tahtasi) | "color" (HSV) | "yolo"
+        self.declare_parameter("detector", "bullseye")
         self.declare_parameter("hsv_lower1", [0, 120, 80])
         self.declare_parameter("hsv_upper1", [10, 255, 255])
         self.declare_parameter("hsv_lower2", [170, 120, 80])
         self.declare_parameter("hsv_upper2", [180, 255, 255])
-        self.declare_parameter("min_area", 40.0)
+        self.declare_parameter("min_area", 60.0)
         self.declare_parameter("blur", 5)
+        # bullseye dedektoru
+        self.declare_parameter("center_tolerance", 0.25)
+        self.declare_parameter("ratio_tolerance", 0.25)
+        self.declare_parameter("min_circularity", 0.65)
+        self.declare_parameter("dark_threshold", 90)
+        self.declare_parameter("min_contrast", 35.0)
         self.declare_parameter("yolo_model", "yolov8n.pt")
         self.declare_parameter("yolo_conf", 0.35)
         self.declare_parameter("yolo_classes", ["sports ball"])
@@ -93,16 +106,27 @@ class VisionNode(Node):
                 return detector
             except Exception as exc:  # ultralytics yok / model indirilemedi
                 self.get_logger().warn(
-                    f"YOLO baslatilamadi ({exc}); renk tabanli dedektore donuluyor."
+                    f"YOLO baslatilamadi ({exc}); bullseye dedektorune donuluyor."
                 )
-        self.detector_name = "color"
-        return ColorDetector(
-            lower1=tuple(int(v) for v in self.get_parameter("hsv_lower1").value),
-            upper1=tuple(int(v) for v in self.get_parameter("hsv_upper1").value),
-            lower2=tuple(int(v) for v in self.get_parameter("hsv_lower2").value),
-            upper2=tuple(int(v) for v in self.get_parameter("hsv_upper2").value),
+        if requested == "color":
+            self.detector_name = "color"
+            return ColorDetector(
+                lower1=tuple(int(v) for v in self.get_parameter("hsv_lower1").value),
+                upper1=tuple(int(v) for v in self.get_parameter("hsv_upper1").value),
+                lower2=tuple(int(v) for v in self.get_parameter("hsv_lower2").value),
+                upper2=tuple(int(v) for v in self.get_parameter("hsv_upper2").value),
+                min_area=float(self.get_parameter("min_area").value),
+                blur=int(self.get_parameter("blur").value),
+            )
+
+        self.detector_name = "bullseye"
+        return BullseyeDetector(
             min_area=float(self.get_parameter("min_area").value),
-            blur=int(self.get_parameter("blur").value),
+            center_tolerance=float(self.get_parameter("center_tolerance").value),
+            ratio_tolerance=float(self.get_parameter("ratio_tolerance").value),
+            min_circularity=float(self.get_parameter("min_circularity").value),
+            dark_threshold=int(self.get_parameter("dark_threshold").value),
+            min_contrast=float(self.get_parameter("min_contrast").value),
         )
 
     # --------------------------------------------------------------- abonelik
