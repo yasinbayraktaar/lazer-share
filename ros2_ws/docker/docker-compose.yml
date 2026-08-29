@@ -1,0 +1,40 @@
+# Kullanim (proje kokunden):
+#   GUI'li  : xhost +local:docker && docker compose -f ros2_ws/docker/docker-compose.yml up sim
+#   GUI'siz : docker compose -f ros2_ws/docker/docker-compose.yml run --rm headless
+#   Testler : docker compose -f ros2_ws/docker/docker-compose.yml run --rm test
+
+services:
+  sim:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: pan-tilt-tracker:jazzy
+    environment:
+      - DISPLAY=${DISPLAY}
+      - QT_X11_NO_MITSHM=1
+      - LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE:-0}
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - ./out:/out
+    network_mode: host
+    ipc: host
+    command: ros2 launch pan_tilt_tracker sim.launch.py
+
+  headless:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: pan-tilt-tracker:jazzy
+    volumes:
+      - ./out:/out
+    command: >
+      ros2 launch pan_tilt_tracker sim.launch.py
+      headless:=true record_path:=/out/takip.mp4
+
+  test:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: pan-tilt-tracker:jazzy
+    working_dir: /ws/src/pan_tilt_tracker
+    command: python3 -m pytest test -v

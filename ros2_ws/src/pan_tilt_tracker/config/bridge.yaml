@@ -1,0 +1,63 @@
+# ros_gz_bridge kopru tanimlari.
+# NOT: eklem/poz topic yollari dunya adini icerir (pan_tilt_world). Dunya adini
+# degistirirseniz asagidaki gz_topic_name alanlarini da guncelleyin.
+
+- ros_topic_name: "/clock"
+  gz_topic_name: "/clock"
+  ros_type_name: "rosgraph_msgs/msg/Clock"
+  gz_type_name: "gz.msgs.Clock"
+  direction: GZ_TO_ROS
+
+# --- Kamera --------------------------------------------------------------
+- ros_topic_name: "/camera/image_raw"
+  gz_topic_name: "/camera/image"
+  ros_type_name: "sensor_msgs/msg/Image"
+  gz_type_name: "gz.msgs.Image"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/camera/camera_info"
+  gz_topic_name: "/camera/camera_info"
+  ros_type_name: "sensor_msgs/msg/CameraInfo"
+  gz_type_name: "gz.msgs.CameraInfo"
+  direction: GZ_TO_ROS
+
+# --- Servo komutlari (ROS -> Gazebo JointPositionController) ---------------
+- ros_topic_name: "/pan_position_cmd"
+  gz_topic_name: "/pan_cmd"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "/tilt_position_cmd"
+  gz_topic_name: "/tilt_cmd"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+
+# --- Eklem acilari (Gazebo -> ROS) ----------------------------------------
+- ros_topic_name: "/joint_states"
+  gz_topic_name: "/world/pan_tilt_world/model/pan_tilt_camera/joint_state"
+  ros_type_name: "sensor_msgs/msg/JointState"
+  gz_type_name: "gz.msgs.Model"
+  direction: GZ_TO_ROS
+
+# --- Model pozlari (hedefin kapali dongu duzeltmesi icin) -----------------
+- ros_topic_name: "/model_poses"
+  gz_topic_name: "/world/pan_tilt_world/dynamic_pose/info"
+  ros_type_name: "tf2_msgs/msg/TFMessage"
+  gz_type_name: "gz.msgs.Pose_V"
+  direction: GZ_TO_ROS
+
+# --- Hedef hiz komutu (ROS -> Gazebo VelocityControl) ---------------------
+- ros_topic_name: "/target/cmd_vel"
+  gz_topic_name: "/target/cmd_vel"
+  ros_type_name: "geometry_msgs/msg/Twist"
+  gz_type_name: "gz.msgs.Twist"
+  direction: ROS_TO_GZ
+
+# --- Cizimli takip goruntusu (ROS -> Gazebo GUI ImageDisplay) -------------
+- ros_topic_name: "/tracking/image_annotated"
+  gz_topic_name: "/tracking/annotated"
+  ros_type_name: "sensor_msgs/msg/Image"
+  gz_type_name: "gz.msgs.Image"
+  direction: ROS_TO_GZ

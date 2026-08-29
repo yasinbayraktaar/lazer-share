@@ -1,0 +1,75 @@
+# Takip sisteminin tum ayarlanabilir parametreleri.
+# Calisirken deneme: ros2 param set /controller_node pan_kp 2.2
+
+vision_node:
+  ros__parameters:
+    use_sim_time: true
+    image_topic: "/camera/image_raw"
+    # "bullseye" = konsantrik nisan tahtasi (18/12/6 cm) - varsayilan
+    # "color"    = HSV renk esikleme (tek renkli hedefler icin)
+    # "yolo"     = ultralytics (nisan tahtasi icin ozel egitilmis agirlik gerekir)
+    detector: "bullseye"
+    min_area: 60.0             # piksel^2 - bundan kucuk konturlar gurultu sayilir
+    blur: 5
+    # --- bullseye dedektoru ---
+    center_tolerance: 0.25     # halka merkezlerinin ortusme toleransi (dis yaricapin kati)
+    ratio_tolerance: 0.25      # yaricap orani (3:2:1) sapma toleransi
+    min_circularity: 0.65      # dis konturun dairesellik alt siniri
+    dark_threshold: 90         # sabit esik denemesi icin gri seviye
+    min_contrast: 35.0         # siyah halka - beyaz halka arasi en az gri fark
+    # --- color dedektoru (detector: "color" ise) ---
+    # Kirmizi HSV renk tekerleginde 0'da sarildigi icin iki aralik:
+    hsv_lower1: [0, 120, 80]
+    hsv_upper1: [10, 255, 255]
+    hsv_lower2: [170, 120, 80]
+    hsv_upper2: [180, 255, 255]
+    yolo_model: "yolov8n.pt"
+    yolo_conf: 0.35
+    yolo_classes: ["sports ball"]
+    publish_annotated: true
+    record_path: ""            # ornek: "/tmp/takip.mp4"
+    record_fps: 30.0
+
+controller_node:
+  ros__parameters:
+    use_sim_time: true
+    control_rate: 50.0
+    # Kazanclar: normalize hata -> aci hizi (rad/s).
+    # 30 Hz kamera gecikmesi + servo dinamigi modellenerek ayarlandi;
+    # I terimi hareketli hedefteki kalici takip gecikmesini kapatir.
+    pan_kp: 2.5
+    pan_ki: 2.0
+    pan_kd: 0.12
+    tilt_kp: 2.0
+    tilt_ki: 1.6
+    tilt_kd: 0.10
+    max_rate: 2.0              # rad/s - servo aci hizi tavani
+    deadband: 0.02             # normalize hata olu bandi (titreme onler)
+    pan_sign: -1.0
+    tilt_sign: 1.0
+    pan_limit: 3.0
+    tilt_min: -1.2
+    tilt_max: 1.2
+    lost_timeout: 0.4
+    search_delay: 2.0
+    search_enabled: true
+    search_speed: 0.35
+    search_amplitude: 1.2
+    search_tilt: 0.0
+
+target_mover:
+  ros__parameters:
+    use_sim_time: true
+    # Hedef, kuleden "distance" kadar uzaktaki dusey duzlemde gezer
+    # (levha hep kameraya dik kalir).
+    mode: "figure8"            # "figure8" | "horizontal" | "vertical" | "circle"
+    distance: 2.5              # m
+    height: 1.0                # m
+    omega: 0.35                # rad/s
+    lateral_amplitude: 1.0     # m - yatay genlik
+    vertical_amplitude: 0.45   # m - dikey genlik
+    depth_amplitude: 0.25      # m - yavas mesafe degisimi (hedef boyutu degisir)
+    rate: 50.0
+    model_name: "bullseye_target"
+    position_gain: 1.5
+    use_pose_feedback: true
